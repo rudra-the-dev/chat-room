@@ -19,6 +19,7 @@ const RANK = { member: 1, mod: 2, admin: 3, owner: 4 };
 let tok = localStorage.getItem('cr_tok');
 if (!tok) { tok = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); localStorage.setItem('cr_tok', tok); }
 const socket = io({ auth: { tok } });
+if (window.Sentinel) Sentinel.attach(socket);   // invisible bot check (sentinel.js)
 
 let ME = null, me = '', myId = null, SERVERS = [], S = null, ch = null, view = 'chat', histKey = '';
 let games = [], files = [], tasks = [], cur = null, uploadTarget = null;
@@ -1041,9 +1042,11 @@ function onFirstReady() { if (pendingJoin) { joinByCode(pendingJoin); pendingJoi
 socket.on('connect', () => { myId = socket.id; });
 socket.on('connect_error', (e) => {
   const m = e && e.message;
-  if (m === 'ip-busy') showBlocked("Someone's already here from your network", 'This room allows one person per IP address to keep bots out. Close the other tab or device, wait a few seconds, then refresh.');
-  else if (m === 'banned') showBlocked('Access blocked', 'This network or account has been banned from Common Room.');
+  if (m === 'banned') showBlocked('Access blocked', 'This network or account has been banned from Common Room.');
+  else if (m === 'bot-blocked') showBlocked('Automated activity detected', 'Our automatic check flagged this browser as a bot. If that is a mistake, close this tab and come back in about 10 minutes.');
+  else if (m === 'too-many' || m === 'too-fast') showBlocked('Too many connections', 'A lot of connections are coming from your network right now. Wait a minute, then refresh.');
 });
+socket.on('sentinel:kick', () => showBlocked('Automated activity detected', 'Our automatic check flagged this browser as a bot. If that is a mistake, close this tab and come back in about 10 minutes.'));
 socket.on('need-account', openSetup);
 socket.on('me', (m) => {
   ME = m; me = m.display; cards.set(m.uid, m);
