@@ -1046,7 +1046,7 @@ socket.on('connect_error', (e) => {
   else if (m === 'bot-blocked') showBlocked('Automated activity detected', 'Our automatic check flagged this browser as a bot. If that is a mistake, close this tab and come back in about 10 minutes.');
   else if (m === 'too-many' || m === 'too-fast') showBlocked('Too many connections', 'A lot of connections are coming from your network right now. Wait a minute, then refresh.');
 });
-socket.on('sentinel:kick', () => showBlocked('Automated activity detected', 'Our automatic check flagged this browser as a bot. If that is a mistake, close this tab and come back in about 10 minutes.'));
+socket.on('sentinel:kick', (k) => showBlocked('Automated activity detected', 'Our automatic check flagged this browser as a bot (reason: ' + ((k && k.why) || 'unknown') + '). If that is a mistake, close this tab and come back in about 10 minutes.'));
 socket.on('need-account', openSetup);
 socket.on('me', (m) => {
   ME = m; me = m.display; cards.set(m.uid, m);
