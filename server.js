@@ -8,6 +8,7 @@ const zlib = require('zlib');
 const multer = require('multer');
 const { Server } = require('socket.io');
 const Doc = require('./crdt.js');
+const Guard = require('./guard.js');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -225,7 +226,7 @@ const newRecoveryCode = () => randCode(16).match(/.{4}/g).join('-');
 const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const codeHash = (c) => sha('recovery:' + normCode(c));
 function register(s, p) {
-  if (!rate('reg:' + s.data.ip, 3, 24 * 3600e3)) return { error: 'Too many new accounts from this network today.' };
+  if (!rate('reg:' + s.data.ip, 20, 24 * 3600e3)) return { error: 'Too many new accounts from this network today.' };
   const name = clip(p.username, 20);
   if (!USERNAME.test(name)) return { error: 'Username must be 3-20 letters, numbers or underscores.' };
   const key = name.toLowerCase();
@@ -241,7 +242,7 @@ function register(s, p) {
 }
 function recover(s, p) {
   const key = clip(p.username, 20).toLowerCase();
-  if (!rate('rec:ip:' + s.data.ip, 10, 600e3) || !rate('rec:' + key, 8, 600e3)) return { error: 'Too many attempts. Try again in a few minutes.' };
+  if (!rate('rec:ip:' + s.data.ip, 30, 600e3) || !rate('rec:' + key, 8, 600e3)) return { error: 'Too many attempts. Try again in a few minutes.' };
   const u = users.get(byName.get(key));
   if (!u || !safeEq(u.recovery, codeHash(p.code))) return { error: 'Username or recovery code is wrong.' };
   if (u.banned) return { error: 'This account is banned.' };
@@ -370,6 +371,7 @@ app.set('trust proxy', 1);
 app.get(['/', '/index.html'], (q, r) => r.sendFile(path.join(__dirname, 'index.html')));
 app.get('/app.js', (q, r) => r.sendFile(path.join(__dirname, 'app.js')));
 app.get('/crdt.js', (q, r) => r.sendFile(path.join(__dirname, 'crdt.js')));
+app.get('/sentinel.js', (q, r) => r.sendFile(path.join(__dirname, 'sentinel.js')));
 app.get('/style.css', (q, r) => r.sendFile(path.join(__dirname, 'style.css')));
 if (USE_MONGO) {
   app.get('/uploads/:name', async (req, res) => {
@@ -539,7 +541,7 @@ setInterval(() => lastPost.clear(), 60000).unref();
 function guarded(handler, uploader = upload) {
   return (req, res) => {
     const t = now(), ip = ipOf(req.headers, req.ip);
-    if (t - (lastPost.get(ip) || 0) < 800) return res.status(429).json({ error: 'Slow down a little.' });
+    if (t - (lastPost.get(ip) || 0) < 300) return res.status(429).json({ error: 'Slow down a little.' });
     lastPost.set(ip, t);
     uploader.single('file')(req, res, async (err) => {
       const drop = () => req.file && fs.unlink(req.file.path, () => {});
@@ -671,22 +673,17 @@ app.post('/api/build', guarded(async (req, res, s, t, drop, keep, u, srv) => {
   finally { drop(); }
 }, uploadBuild));
 
-// ======================= one person per IP (plus banned IPs) =======================
-const ipSocket = new Map();
+// ======================= connection gate: banned IPs, flood limits, invisible bot check =======================
+const guard = Guard.create({ log: (m) => console.log('[sentinel]', m) });
 io.use((s, next) => {
   const ip = ipOf(s.handshake.headers, s.handshake.address);
   if (meta.banIps.includes(ip)) return next(new Error('banned'));
   const tok = String((s.handshake.auth && s.handshake.auth.tok) || '').slice(0, 64);
   if (tok.length < 12) return next(new Error('bad-token'));
-  const th = sha(tok), cur = ipSocket.get(ip);
-  if (cur) {
-    const old = io.sockets.sockets.get(cur.id);
-    if (old && cur.th !== th) return next(new Error('ip-busy'));   // a different browser holds this IP
-    if (old) old.disconnect(true);                                // same browser (refresh / 2nd tab): replace the old connection
-  }
+  const th = sha(tok), why = guard.gate(ip, th);
+  if (why) return next(new Error(why));
   s.data.ip = ip; s.data.th = th; s.data.uid = byToken.get(th) || null;
   s.data.name = 'Guest'; s.data.role = 'Other';
-  ipSocket.set(ip, { id: s.id, th });
   next();
 });
 
@@ -836,6 +833,7 @@ function hfMove(g, sid, v) {
 
 // ======================= socket events =======================
 io.on('connection', (s) => {
+  guard.attach(s);
   const on = (ev, fn) => s.on(ev, (...a) => { try { const r = fn(...a); if (r && r.catch) r.catch((e) => console.error(ev, e.message)); } catch (e) { console.error(ev, e.message); } });
   const split = (a) => [typeof a[0] === 'function' ? undefined : a[0], typeof a[a.length - 1] === 'function' ? a[a.length - 1] : () => {}];
   const auth = (ev, fn) => on(ev, (...a) => {
@@ -1293,7 +1291,6 @@ io.on('connection', (s) => {
   if (u0) { if (u0.banned) s.emit('banned', u0.banned); else login(s, u0); } else s.emit('need-account');
 
   s.on('disconnect', () => {
-    if ((ipSocket.get(s.data.ip) || {}).id === s.id) ipSocket.delete(s.data.ip);
     leaveActive(s);
     const u = users.get(s.data.uid);
     if (u && !isOnline(u._id)) presenceFor(u);
