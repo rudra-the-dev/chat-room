@@ -134,8 +134,7 @@ function create({ log = () => {} } = {}) {
       if (f & 3) return kick('automation');      // navigator.webdriver, or a headless/automation user agent
       let hits = 0;
       if (!b.softDone) { b.softDone = true; if (f & 4) hits += 1.4; if (f & 8) hits += 1.4; }   // odd-browser hints, only weighed once
-      if (u > 0 && i === 0) hits++;                // synthetic (script-made) events and nothing real
-      if (m >= 40 && l >= 97) hits++;              // mouse moves in perfectly straight lines
+      if (u >= 5 && i === 0) hits++;               // lots of synthetic (script-made) events and nothing real
       if (kc >= 15 && kv <= 4) hits++;             // keystrokes at perfectly even intervals
       if (hits) b.score += Math.round(hits * 30); else b.score = Math.max(0, b.score - 10);
       if (b.score >= CFG.KICK_SCORE) kick('behavior');
